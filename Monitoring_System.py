@@ -27,7 +27,7 @@ class Person:
         self.last_seen = frame_id
         self.bbox = bbox
 
-    def disappeared(self, frame_id, fade_threshold= 2):
+    def disappeared(self, frame_id, fade_threshold= 3):
         return frame_id - self.last_seen > fade_threshold
 
     def need_alarm(self, alarm_threshold = 60):
@@ -144,35 +144,31 @@ def match_persons(detections, manager, iou_threshold = 0.5):
             manager.next_id += 1
         return detections
 
-
-    n = len(detections)
-    used_pids = set()
-    matched = []
-
-    unmatched_det = list(range(n))
-    for det_idx in range(n):
-        if det_idx in used_pids:
-            continue
-        det_bbox = detections[det_idx]["bbox"]
-        best_iou = 0
-        best_idx = None
+    condidates = []        #[iou, det_idx, pid]
+    for det_idx, det in enumerate(detections):
         for pid, person in manager.persons.items():
-            iou = calc_iou(det_bbox, person.bbox)
-            if iou > best_iou:
-                best_iou = iou
-                best_idx = pid
+            iou = calc_iou(person.bbox, det["bbox"])
+            if iou > iou_threshold:
+                condidates.append((iou, det_idx, pid))
 
-        if best_iou > iou_threshold and best_idx is not None:
-            matched.append((best_idx, det_idx))
-            unmatched_det.remove(det_idx)
-            used_pids.add(det_idx)
+    condidates.sort(reverse=True)
+    used_det_ids = set()
+    used_pids = set()
+    matched_pair = []
+    for iou, det_idx, pid in condidates:
+        if det_idx not in used_det_ids and pid not in used_pids:
+            matched_pair.append((det_idx, pid))
+            used_det_ids.add(det_idx)
+            used_pids.add(pid)
 
-    for new_idx, idx in matched:
-        detections[idx]["id"] = new_idx
+    for det_idx, pid in matched_pair:
+        detections[det_idx]["id"] = pid
 
-    for idx in unmatched_det:
-        detections[idx]["id"] = manager.next_id
-        manager.next_id += 1
+    for i in range(len(detections)):
+        if i not in used_det_ids:
+            detections[i]['id'] = manager.next_id
+            manager.next_id += 1
+
     return detections
 
 # def distance(bbox1, bbox2):
