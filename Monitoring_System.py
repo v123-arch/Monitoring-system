@@ -12,7 +12,6 @@ model = torch.hub.load(
 # 设置置信度
 model.conf = 0.5  # 置信度阈值
 
-person_id = 0
 
 class Person:
     def __init__(self, pid, frame_id, bbox):
@@ -132,37 +131,50 @@ def calc_iou(box1, box2):
     total_area = (xb2 - xb1) * (yb2 - yb1) + (x2 - x1) * (y2 - y1) - inter_area
     return inter_area / total_area
 
-def match_persons(detections, manager, iou_threshold = 0.5):
-    #如果当前帧没有人存在，跳过
-    if not detections:
+def calc_distance(bbox1, bbox2):
+    x1, y1, x2, y2 = bbox1
+    xb1, yb1, xb2, yb2 = bbox2
+    mid_curr_x = (x1 + x2) / 2
+    mid_curr_y = (y1 + y2) / 2
+    mid_prev_x = (xb1 + xb2) / 2
+    mid_prev_y = (yb1 + yb2) / 2
+    return ((mid_curr_x - mid_prev_x) ** 2 + (mid_curr_y - mid_prev_y) ** 2) ** 0.5
+
+
+def mix_person_match(detections, manager, iou_threshold=0.5, distance_threshold=80):
+    if detections is None:
         return detections
 
-    #如果之前都没有出现过人，则当前帧都是新人
     if not manager.persons:
         for i in range(len(detections)):
-            detections[i]['id'] = manager.next_id
+            detections[i]["id"] = manager.next_id
             manager.next_id += 1
         return detections
 
-    condidates = []        #[iou, det_idx, pid]
+    condidates = []
+
     for det_idx, det in enumerate(detections):
+
         for pid, person in manager.persons.items():
             iou = calc_iou(person.bbox, det["bbox"])
-            if iou > iou_threshold:
-                condidates.append((iou, det_idx, pid))
+            distance = calc_distance(det["bbox"], person.bbox)
+            if iou > iou_threshold and distance < distance_threshold:
+                distance_score = 1 - (distance / distance_threshold)
+                score = iou * 0.7 + distance_score * 0.3
+                condidates.append((score, det_idx, pid))
 
     condidates.sort(reverse=True)
     used_det_ids = set()
     used_pids = set()
     matched_pair = []
-    for iou, det_idx, pid in condidates:
-        if det_idx not in used_det_ids and pid not in used_pids:
-            matched_pair.append((det_idx, pid))
-            used_det_ids.add(det_idx)
+    for score, idx, pid in condidates:
+        if idx not in used_det_ids and pid not in used_pids:
+            used_det_ids.add(idx)
             used_pids.add(pid)
+            matched_pair.append((idx, pid))
 
-    for det_idx, pid in matched_pair:
-        detections[det_idx]["id"] = pid
+    for idx, pid in matched_pair:
+        detections[idx]["id"] = pid
 
     for i in range(len(detections)):
         if i not in used_det_ids:
@@ -170,50 +182,6 @@ def match_persons(detections, manager, iou_threshold = 0.5):
             manager.next_id += 1
 
     return detections
-
-# def distance(bbox1, bbox2):
-#     x1, y1, x2, y2 = bbox1
-#     xb1, yb1, xb2, yb2 = bbox2
-#     mid_curr_x = (x1 + x2) / 2
-#     mid_curr_y = (y1 + y2) / 2
-#     mid_prev_x = (xb1 + xb2) / 2
-#     mid_prev_y = (yb1 + yb2) / 2
-#     return ((mid_curr_x - mid_prev_x) ** 2 + (mid_curr_y - mid_prev_y) ** 2) ** 0.5
-#
-# def match_persons(manager,prev_detections, current_detections, dist_threshold = 80):
-#     used_ids = set()
-#
-#     if not prev_detections:
-#         for det in current_detections:
-#             det["id"] = manager.get_new_id()
-#         return current_detections
-#
-#     for curr_det in current_detections:
-#         curr_bbox = curr_det["bbox"]
-#         best_id = None
-#         best_distance = float("inf")
-#
-#         for prev_det in prev_detections:
-#             prev_bbox = prev_det["bbox"]
-#             prev_id = prev_det["id"]
-#             if prev_id in used_ids:
-#                 continue
-#
-#             curr_prev_dis = distance(curr_bbox, prev_bbox)
-#             if curr_prev_dis < best_distance:
-#                 best_distance = curr_prev_dis
-#                 best_id = prev_id
-#         print(best_distance)
-#         if best_distance < dist_threshold and best_id is not None:
-#             curr_det["id"] = best_id
-#             used_ids.add(best_id)
-#         else:                               #新人
-#             curr_det["id"] = manager.get_new_id()
-#
-#
-#     return current_detections
-
-
 
 def main():
 
@@ -251,7 +219,7 @@ def main():
         )
 
         detections = yolo_detections(frame)
-        detections = match_persons(detections, manager)
+        detections = mix_person_match(detections, manager)
 
 
         # 更新人员信息
